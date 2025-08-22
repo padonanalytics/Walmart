@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Walmart Aisle Sorter</title>
+  <style>
+    :root { --bg:#0b1520; --card:#121e2a; --muted:#223245; --accent:#4cc0ff; --text:#e6f0ff; }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Inter,Helvetica,Arial,sans-serif;background:linear-gradient(180deg,var(--bg),#0f1c2a 60%);color:var(--text);}
+    .wrap{max-width:900px;margin:24px auto;padding:16px}
+    header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+    h1{font-size:22px;margin:0}
+    .card{background:var(--card);border:1px solid var(--muted);border-radius:16px;padding:16px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+    .grid{display:grid;grid-template-columns:1fr;gap:16px}
+    @media (min-width:900px){.grid{grid-template-columns:1.1fr .9fr}}
+    textarea{width:100%;min-height:160px;border-radius:12px;padding:12px 14px;border:1px solid var(--muted);background:#0f1a26;color:var(--text);resize:vertical}
+    .row{display:flex;gap:10px;flex-wrap:wrap}
+    button{border:1px solid var(--muted);background:#17283a;color:var(--text);padding:10px 14px;border-radius:12px;cursor:pointer}
+    button.primary{background:var(--accent);border-color:transparent;color:#05223a;font-weight:700}
+    button.ghost{background:transparent}
+    .pill{display:inline-flex;align-items:center;gap:8px;padding:6px 10px;border-radius:999px;background:#0f1a26;border:1px solid var(--muted);margin:4px 6px 0 0;font-size:14px}
+    .pill small{opacity:.8}
+    .list{list-style:none;padding:0;margin:0}
+    .li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:12px;border:1px solid var(--muted);background:#0f1a26;margin-top:8px}
+    .aisle{font-weight:700;color:var(--accent)}
+    .muted{opacity:.75}
+    .footer{margin-top:18px;font-size:12px;opacity:.75}
+    .tag{font-size:12px;padding:3px 8px;border-radius:8px;border:1px solid var(--muted);}
+    .cols{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+    @media (max-width:520px){.cols{grid-template-columns:1fr}}
+    input[type="text"]{width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--muted);background:#0f1a26;color:var(--text)}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>🛒 Walmart Aisle Sorter</h1>
+      <button id="installBtn" class="ghost" style="display:none">Install</button>
+    </header>
+
+    <div class="grid">
+      <!-- LEFT: input -->
+      <section class="card">
+        <h2 style="margin-top:0">1) Add your items</h2>
+        <p class="muted">One per line. Spelling matters (we'll lowercase automatically). Examples: apples, milk, "paper towels".</p>
+        <textarea id="items" placeholder="apples\nmilk\nshampoo\nsteak\npaper towels"></textarea>
+        <div class="row" style="margin-top:10px">
+          <button id="sortBtn" class="primary">Sort by aisle</button>
+          <button id="clearBtn">Clear</button>
+          <button id="sampleBtn" class="ghost">Load sample</button>
+        </div>
+        <div class="footer">Your list saves to this device automatically.</div>
+      </section>
+
+      <!-- RIGHT: output -->
+      <section class="card">
+        <h2 style="margin-top:0">2) Your route</h2>
+        <ul id="output" class="list"></ul>
+        <div id="chips" style="margin-top:10px"></div>
+        <div class="row" style="margin-top:12px">
+          <button id="copyBtn">Copy list</button>
+          <button id="shareBtn" class="ghost">Share…</button>
+        </div>
+        <div class="footer">Unknown items appear at the end with aisle <span class="aisle">?</span>.</div>
+      </section>
+    </div>
+
+    <section class="card" style="margin-top:16px">
+      <h3 style="margin-top:0">Aisle reference</h3>
+      <div id="ref" class="cols"></div>
+    </section>
+  </div>
+
+  <script>
+    // --- Data (mirrors your Python script) ---
+    const LAYOUT = {
+      1: ["apples", "bananas", "carrots", "lettuce"],
+      2: ["milk", "cheese", "yogurt", "eggs"],
+      3: ["bread", "bagels", "muffins"],
+      4: ["beans", "soup", "canned corn"],
+      5: ["detergent", "paper towels", "toilet paper"],
+      6: ["shampoo", "soap", "toothpaste"],
+    };
+    const ITEM_TO_AISLE = Object.fromEntries(
+      Object.entries(LAYOUT).flatMap(([aisle, items]) => items.map(it => [it, Number(aisle)]))
+    );
+
+    // --- DOM helpers ---
+    const $ = sel => document.querySelector(sel);
+    const itemsEl = $("#items");
+    const outEl = $("#output");
+    const chipsEl = $("#chips");
+
+    // Persist list locally
+    const STORAGE_KEY = "walmart-aisle-items";
+    itemsEl.value = localStorage.getItem(STORAGE_KEY) || "";
+    itemsEl.addEventListener("input", () => localStorage.setItem(STORAGE_KEY, itemsEl.value));
+
+    function parseLines() {
+      return itemsEl.value
+        .split(/\n|\r|,/)
+        .map(s => s.trim())
+        .filter(Boolean);
+    }
+
+    function orderList(items) {
+      const known = [];
+      const unknown = [];
+      for (const raw of items) {
+        const key = raw.toLowerCase();
+        if (ITEM_TO_AISLE[key] !== undefined) {
+          known.push([ITEM_TO_AISLE[key], raw]);
+        } else {
+          unknown.push(raw);
+        }
+      }
+      known.sort((a,b) => a[0]-b[0]);
+      return [...known.map(([,name]) => name), ...unknown];
+    }
+
+    function render(items) {
+      outEl.innerHTML = "";
+      chipsEl.innerHTML = "";
+      const ordered = orderList(items);
+      for (let i=0;i<ordered.length;i++) {
+        const name = ordered[i];
+        const aisle = ITEM_TO_AISLE[name.toLowerCase()] ?? "?";
+        const li = document.createElement("li");
+        li.className = "li";
+        li.innerHTML = `<div>${i+1}. ${name}</div><div class="aisle">Aisle ${aisle}</div>`;
+        outEl.appendChild(li);
+        const pill = document.createElement("span");
+        pill.className = "pill";
+        pill.innerHTML = `${name} <small class="tag">${aisle === "?" ? "?" : "A"+aisle}</small>`;
+        chipsEl.appendChild(pill);
+      }
+    }
+
+    function loadSample(){
+      const sample = ["apples","milk","shampoo","steak","paper towels","bread","beans","toothpaste"];
+      itemsEl.value = sample.join("\n");
+      localStorage.setItem(STORAGE_KEY, itemsEl.value);
+      render(sample);
+    }
+
+    $("#sortBtn").addEventListener("click", () => render(parseLines()));
+    $("#clearBtn").addEventListener("click", () => { itemsEl.value = ""; localStorage.removeItem(STORAGE_KEY); outEl.innerHTML = ""; chipsEl.innerHTML = ""; });
+    $("#sampleBtn").addEventListener("click", loadSample);
+
+    $("#copyBtn").addEventListener("click", async () => {
+      const lines = Array.from(outEl.querySelectorAll(".li"))
+        .map(li => li.textContent.replace(/\s+/g, " ").trim())
+        .join("\n");
+      try { await navigator.clipboard.writeText(lines); alert("Copied to clipboard!"); }
+      catch { alert("Could not copy. Select text manually."); }
+    });
+
+    $("#shareBtn").addEventListener("click", async () => {
+      const text = Array.from(outEl.querySelectorAll(".li"))
+        .map(li => li.textContent.replace(/\s+/g, " ").trim())
+        .join("\n");
+      if (navigator.share) {
+        try { await navigator.share({ title: "Walmart route", text }); } catch {}
+      } else {
+        alert("Share not supported on this device. Use Copy instead.");
+      }
+    });
+
+    // Build aisle reference
+    (function buildRef(){
+      const ref = $("#ref");
+      for (const [aisle, items] of Object.entries(LAYOUT)) {
+        const box = document.createElement("div");
+        box.className = "card";
+        box.style.background = "#0f1a26";
+        box.innerHTML = `<div class="row" style="justify-content:space-between"><strong>Aisle ${aisle}</strong><span class="tag">${items.length} items</span></div><div class="muted" style="margin-top:8px">${items.join(", ")}</div>`;
+        ref.appendChild(box);
+      }
+    })();
+
+    // Auto-render if there is saved content
+    if (itemsEl.value.trim()) render(parseLines());
+
+    // --- Minimal PWA install prompt (optional offline use) ---
+    let deferredPrompt;
+    window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredPrompt = e; const btn=document.getElementById('installBtn'); btn.style.display='inline-flex'; btn.onclick=async()=>{ btn.disabled=true; await deferredPrompt.prompt(); deferredPrompt=null; }; });
+  </script>
+</body>
+</html>
